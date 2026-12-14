@@ -1,6 +1,5 @@
 export type AppView = "home" | "skills" | "prep" | "studio" | "report" | "teacher";
 export type InterviewStage = "practice" | "independent";
-export type UserRole = "student" | "teacher";
 
 export interface ChatTurn {
   id: string;

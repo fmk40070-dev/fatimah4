@@ -16,7 +16,6 @@ import {
 import {
   INITIAL_GUEST_GREETING,
   INTERVIEW_MILESTONES,
-  MODEL_QA_BANK,
   PRACTICE_QUICK_HINTS,
   STUDIO_ASSETS,
   type ChatTurn,
@@ -27,10 +26,7 @@ import { StudioImage } from "./StudioImage";
 
 interface StudioViewProps {
   stage: InterviewStage;
-  accessToken: string;
-  isTeacherMode?: boolean;
   initialDraftQuestion?: string;
-  onSessionExpired: () => void;
   onChangeStage: (stage: InterviewStage) => void;
   onCompleteEvaluation: (report: EvaluationReport) => void;
 }
@@ -91,10 +87,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 export function StudioView({
   stage,
-  accessToken,
-  isTeacherMode = false,
   initialDraftQuestion = "",
-  onSessionExpired,
   onChangeStage,
   onCompleteEvaluation,
 }: StudioViewProps) {
@@ -245,17 +238,9 @@ export function StudioView({
       try {
         const res = await fetch("/api/speech/synthesize", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${accessToken}`,
-          },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text }),
         });
-
-        if (res.status === 401) {
-          onSessionExpired();
-          return;
-        }
 
         if (!res.ok) {
           speakWithBrowserFallback(text);
@@ -277,7 +262,7 @@ export function StudioView({
         setIsAudioLoading(false);
       }
     },
-    [voiceEnabled, accessToken, onSessionExpired, stopAudioPlayback, playBase64Wav, speakWithBrowserFallback]
+    [voiceEnabled, stopAudioPlayback, playBase64Wav, speakWithBrowserFallback]
   );
 
   // Launch Live Broadcast Session
@@ -445,17 +430,9 @@ export function StudioView({
           const audioBase64 = await blobToBase64(blob);
           const res = await fetch("/api/speech/transcribe", {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${accessToken}`,
-            },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ audioBase64, mimeType: mime }),
           });
-
-          if (res.status === 401) {
-            onSessionExpired();
-            return;
-          }
 
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
@@ -550,21 +527,13 @@ export function StudioView({
     try {
       const res = await fetch("/api/interview/reply", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stage,
           history: historyForApi,
           studentMessage: messageText,
         }),
       });
-
-      if (res.status === 401) {
-        onSessionExpired();
-        return;
-      }
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -628,20 +597,12 @@ export function StudioView({
       const historyPayload = turns.map((t) => ({ role: t.role, text: t.text }));
       const res = await fetch("/api/interview/evaluate", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           stage,
           history: historyPayload,
         }),
       });
-
-      if (res.status === 401) {
-        onSessionExpired();
-        return;
-      }
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -794,33 +755,6 @@ export function StudioView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {isTeacherMode && (
-              <div className="inline-flex items-center gap-1 rounded-lg border border-[#C89B3C]/45 bg-[#10203E] p-0.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => onChangeStage("practice")}
-                  className={`rounded-md px-2.5 py-1.5 font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    stage === "practice"
-                      ? "bg-[#C89B3C] text-[#0B162C]"
-                      : "text-[#FAF7F0]/75 hover:text-[#FAF7F0]"
-                  }`}
-                >
-                  وضع التدريب
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeStage("independent")}
-                  className={`rounded-md px-2.5 py-1.5 font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                    stage === "independent"
-                      ? "bg-[#C89B3C] text-[#0B162C]"
-                      : "text-[#FAF7F0]/75 hover:text-[#FAF7F0]"
-                  }`}
-                >
-                  الوضع المستقل
-                </button>
-              </div>
-            )}
-
             <button
               type="button"
               onClick={() => {
@@ -1063,26 +997,6 @@ export function StudioView({
                     لا تُخزّن التسجيلات الصوتية؛ تُستخدم فقط للتعرف الفوري على كلامكِ داخل هذه الجلسة.
                   </span>
                 </p>
-
-                {isTeacherMode && (
-                  <div className="mt-4 border-t border-[#1F355E] pt-4">
-                    <p className="mb-2 text-xs font-semibold text-[#E5C675]">
-                      تجربة سريعة للمعلمة — إدراج سؤال نموذجي مباشرة:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {MODEL_QA_BANK.map((qa) => (
-                        <button
-                          key={qa.id}
-                          type="button"
-                          onClick={() => setSpokenPreview(qa.question)}
-                          className="rounded-lg border border-[#C89B3C]/35 bg-[#0B162C] px-3 py-1.5 text-[11px] font-medium text-[#FAF7F0]/85 hover:border-[#E5C675] hover:text-[#E5C675] cursor-pointer transition-colors"
-                        >
-                          {qa.milestone}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             </div>
           </section>

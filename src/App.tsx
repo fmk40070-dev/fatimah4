@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import { AccessGate, type AuthSession } from "./components/AccessGate";
-import { TeacherBanner } from "./components/TeacherBanner";
 import { TopNav } from "./components/TopNav";
 import { HomeView } from "./components/HomeView";
 import { SkillsView } from "./components/SkillsView";
@@ -24,7 +22,6 @@ function loadLocalReports(): EvaluationReport[] {
 }
 
 export default function App() {
-  const [session, setSession] = useState<AuthSession | null>(null);
   const [currentView, setCurrentView] = useState<AppView>("home");
   const [studioStage, setStudioStage] = useState<InterviewStage>("practice");
   const [studioSessionKey, setStudioSessionKey] = useState(0);
@@ -34,33 +31,7 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [currentView, session]);
-
-  const handleSignOut = async () => {
-    const tokenToRevoke = session?.token;
-    setSession(null);
-    setCurrentView("home");
-    setPrefillQuestion("");
-    if (tokenToRevoke) {
-      fetch("/api/auth/logout", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${tokenToRevoke}` },
-      }).catch(() => {});
-    }
-  };
-
-  if (!session) {
-    return (
-      <AccessGate
-        onAuthenticated={(authSession) => {
-          setSession(authSession);
-          setCurrentView("home");
-        }}
-      />
-    );
-  }
-
-  const isTeacherMode = session.role === "teacher";
+  }, [currentView]);
 
   const saveReport = (report: EvaluationReport) => {
     setReports((prev) => {
@@ -101,18 +72,6 @@ export default function App() {
     setCurrentView("report");
   };
 
-  const handleStudentCodeUpdated = (nextCode: string, isTemporary: boolean) => {
-    setSession((prev) =>
-      prev
-        ? {
-            ...prev,
-            activeStudentCode: nextCode,
-            isTemporaryStudentCode: isTemporary,
-          }
-        : prev
-    );
-  };
-
   return (
     <div dir="rtl" className="min-h-screen flex flex-col bg-[#FAF7F0] text-[#0B162C]">
       <TopNav
@@ -120,17 +79,6 @@ export default function App() {
         onNavigate={setCurrentView}
         onEnterStudio={() => handleStartStudio(studioStage)}
       />
-
-      {isTeacherMode && (
-        <TeacherBanner
-          accessToken={session.token}
-          activeStudentCode={session.activeStudentCode || "2026"}
-          isTemporaryStudentCode={Boolean(session.isTemporaryStudentCode)}
-          onStudentCodeUpdated={handleStudentCodeUpdated}
-          onLaunchUnrestrictedStudio={handleStartStudio}
-          onSignOut={handleSignOut}
-        />
-      )}
 
       <div className="flex-1">
         {currentView === "home" && (
@@ -147,10 +95,7 @@ export default function App() {
           <StudioView
             key={studioSessionKey}
             stage={studioStage}
-            accessToken={session.token}
-            isTeacherMode={isTeacherMode}
             initialDraftQuestion={prefillQuestion}
-            onSessionExpired={() => setSession(null)}
             onChangeStage={setStudioStage}
             onCompleteEvaluation={handleCompleteEvaluation}
           />

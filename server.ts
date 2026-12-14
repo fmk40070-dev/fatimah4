@@ -1,5 +1,4 @@
 import "dotenv/config";
-import crypto from "crypto";
 import express from "express";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -146,218 +145,12 @@ function computePerformanceLevel(total: number): string {
   return "بداية واعدة وتحتاج إلى مزيد من التدريب";
 }
 
-type AuthRole = "student" | "teacher";
-
-interface SessionRecord {
-  role: AuthRole;
-  expiresAt: number;
-}
-
-const DEFAULT_STUDENT_CODE = "2026";
-const DEFAULT_TEACHER_CODE = "9999";
-
-let temporaryStudentCode: string | null = null;
-
-const activeSessions = new Map<string, SessionRecord>();
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const authAttempts = new Map<string, { count: number; resetAt: number }>();
-
-function normalizeDigits(input: string): string {
-  return input
-    .trim()
-    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
-}
-
-function sha256Digest(value: string): Buffer {
-  return crypto.createHash("sha256").update(value).digest();
-}
-
-function getBaseStudentCode(): string {
-  const configured = process.env.STUDIO_ACCESS_CODE?.trim();
-  return configured ? normalizeDigits(configured) : DEFAULT_STUDENT_CODE;
-}
-
-function getActiveStudentCode(): string {
-  return temporaryStudentCode ?? getBaseStudentCode();
-}
-
-function getActiveTeacherCode(): string {
-  const configured = process.env.STUDIO_TEACHER_CODE?.trim();
-  return configured ? normalizeDigits(configured) : DEFAULT_TEACHER_CODE;
-}
-
-function constantTimeMatch(provided: string, expected: string): boolean {
-  if (!provided || !expected) return false;
-  const a = sha256Digest(provided);
-  const b = sha256Digest(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function pruneExpiredSessions(): void {
-  const now = Date.now();
-  for (const [token, session] of activeSessions.entries()) {
-    if (session.expiresAt <= now) {
-      activeSessions.delete(token);
-    }
-  }
-}
-
-function getRequestSession(req: express.Request): { token: string; session: SessionRecord } | null {
-  pruneExpiredSessions();
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return null;
-  }
-  const token = authHeader.slice("Bearer ".length).trim();
-  const session = activeSessions.get(token);
-  if (!session || session.expiresAt <= Date.now()) {
-    activeSessions.delete(token);
-    return null;
-  }
-  return { token, session };
-}
-
-function requireStudioAccess(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-): void {
-  const found = getRequestSession(req);
-  if (!found) {
-    res.status(401).json({ error: "يرجى إدخال رمز الدخول أولاً للوصول إلى الاستوديو." });
-    return;
-  }
-  next();
-}
-
-function requireTeacherAccess(
-  req: express.Request,
-  res: express.Response,
-  next: express.NextFunction
-): void {
-  const found = getRequestSession(req);
-  if (!found) {
-    res.status(401).json({ error: "يرجى إدخال رمز الدخول أولاً." });
-    return;
-  }
-  if (found.session.role !== "teacher") {
-    res.status(403).json({ error: "هذا الإجراء متاح لوضع المعلمة فقط." });
-    return;
-  }
-  next();
-}
-
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
 
-  // 0. Studio Entry Passcode Verification (Student + Teacher tiers)
-  app.post("/api/auth/verify", (req, res) => {
-    const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-    const now = Date.now();
-    const record = authAttempts.get(clientIp);
-    if (record && record.resetAt > now && record.count >= 25) {
-      res.status(429).json({
-        error: "تم تجاوز عدد المحاولات المسموح به مؤقتًا. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.",
-      });
-      return;
-    }
-
-    const rawCode = typeof req.body?.code === "string" ? req.body.code : "";
-    const normalized = normalizeDigits(rawCode);
-
-    const isTeacher = constantTimeMatch(normalized, getActiveTeacherCode());
-    const isStudent = !isTeacher && constantTimeMatch(normalized, getActiveStudentCode());
-
-    if (!isTeacher && !isStudent) {
-      const nextCount = record && record.resetAt > now ? record.count + 1 : 1;
-      authAttempts.set(clientIp, {
-        count: nextCount,
-        resetAt: record && record.resetAt > now ? record.resetAt : now + 5 * 60 * 1000,
-      });
-      res.status(401).json({
-        error: "عذراً، رمز الدخول غير صحيح، يرجى المحاولة مرة أخرى",
-      });
-      return;
-    }
-
-    const role: AuthRole = isTeacher ? "teacher" : "student";
-    authAttempts.delete(clientIp);
-    pruneExpiredSessions();
-    const token = crypto.randomBytes(32).toString("hex");
-    activeSessions.set(token, { role, expiresAt: now + SESSION_TTL_MS });
-
-    res.json({
-      token,
-      role,
-      ...(role === "teacher"
-        ? {
-            teacherName: "أ. فاطمة القرني",
-            activeStudentCode: getActiveStudentCode(),
-            isTemporaryStudentCode: temporaryStudentCode !== null,
-          }
-        : {}),
-    });
-  });
-
-  // 0b. Sign out current session token
-  app.post("/api/auth/logout", (req, res) => {
-    const found = getRequestSession(req);
-    if (found) {
-      activeSessions.delete(found.token);
-    }
-    res.json({ ok: true });
-  });
-
-  // 0c. Teacher-only: inspect active temporary student code
-  app.get("/api/auth/student-code", requireTeacherAccess, (_req, res) => {
-    res.json({
-      activeStudentCode: getActiveStudentCode(),
-      isTemporaryStudentCode: temporaryStudentCode !== null,
-      defaultStudentCode: getBaseStudentCode(),
-    });
-  });
-
-  // 0d. Teacher-only: update or reset temporary student access code during session
-  app.post("/api/auth/student-code", requireTeacherAccess, (req, res) => {
-    if (req.body?.reset === true) {
-      temporaryStudentCode = null;
-      res.json({
-        activeStudentCode: getActiveStudentCode(),
-        isTemporaryStudentCode: false,
-        message: "تمت استعادة رمز دخول الطالبات الافتراضي بنجاح.",
-      });
-      return;
-    }
-
-    const rawNext = typeof req.body?.code === "string" ? req.body.code : "";
-    const normalizedNext = normalizeDigits(rawNext);
-
-    if (normalizedNext.length < 4 || normalizedNext.length > 12 || !/^[a-zA-Z0-9]+$/.test(normalizedNext)) {
-      res.status(400).json({
-        error: "يرجى إدخال رمز صالح مكوّن من ٤ إلى ١٢ رقمًا أو حرفًا دون مسافات.",
-      });
-      return;
-    }
-
-    if (constantTimeMatch(normalizedNext, getActiveTeacherCode())) {
-      res.status(400).json({
-        error: "لا يمكن جعل رمز دخول الطالبات مطابقًا لرمز دخول المعلمة.",
-      });
-      return;
-    }
-
-    temporaryStudentCode = normalizedNext;
-    res.json({
-      activeStudentCode: getActiveStudentCode(),
-      isTemporaryStudentCode: true,
-      message: "تم تحديث رمز دخول الطالبات مؤقتًا لهذه الجلسة.",
-    });
-  });
-
   // 1. Virtual Guest Dialogue Turn
-  app.post("/api/interview/reply", requireStudioAccess, async (req, res) => {
+  app.post("/api/interview/reply", async (req, res) => {
     try {
       const stage = req.body?.stage === "independent" ? "independent" : "practice";
       const studentMessage =
@@ -486,7 +279,7 @@ ${studentMessage}
   });
 
   // 2. Arabic Speech-to-Text Transcription (Audio is never stored on disk)
-  app.post("/api/speech/transcribe", requireStudioAccess, async (req, res) => {
+  app.post("/api/speech/transcribe", async (req, res) => {
     try {
       const audioBase64 = typeof req.body?.audioBase64 === "string" ? req.body.audioBase64.trim() : "";
       const mimeType = normalizeMimeType(req.body?.mimeType);
@@ -530,7 +323,7 @@ ${studentMessage}
   });
 
   // 3. Arabic Text-to-Speech via Gemini TTS (v1beta)
-  app.post("/api/speech/synthesize", requireStudioAccess, async (req, res) => {
+  app.post("/api/speech/synthesize", async (req, res) => {
     try {
       const text = typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 1200) : "";
       if (!text) {
@@ -583,7 +376,7 @@ ${studentMessage}
   });
 
   // 4. Authentic Pedagogical Rubric Evaluation (100 points)
-  app.post("/api/interview/evaluate", requireStudioAccess, async (req, res) => {
+  app.post("/api/interview/evaluate", async (req, res) => {
     try {
       const stage = req.body?.stage === "independent" ? "independent" : "practice";
       const history = sanitizeHistory(req.body?.history);
