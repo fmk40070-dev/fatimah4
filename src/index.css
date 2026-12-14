@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cairo", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --color-studio-navy: #0B162C;
+  --color-studio-navy-light: #132342;
+  --color-studio-navy-border: #1F355E;
+  --color-studio-gold: #C89B3C;
+  --color-studio-gold-soft: #E5C675;
+  --color-studio-ivory: #FAF7F0;
+  --color-studio-ivory-card: #F3EEE2;
+  --color-studio-ink: #0E1B33;
+  --color-studio-muted: #4A5568;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
